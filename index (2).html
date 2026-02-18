@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Schul Navigation – 1. Stock</title>
+<style>
+body { margin:0; padding:10px; font-family:Arial; }
+#mapContainer { position: relative; width: 100%; max-width: 1200px; }
+#mapImage { width: 100%; display: block; }
+.marker { position: absolute; width: 18px; height: 18px; border-radius: 50%; transform: translate(-50%, -50%); border: 3px solid white; z-index: 5; }
+.start { background: #2196F3; }
+.end { background: #f44336; }
+svg { position: absolute; top: 0; left: 0; pointer-events: none; }
+button { padding: 10px; font-size: 16px; margin-bottom: 10px; margin-right: 5px; }
+input { padding: 8px; font-size: 14px; margin-right: 10px; }
+label { font-size: 14px; margin-right: 5px; }
+</style>
+</head>
+<body>
+
+<h3>Schul Navigation – 1. Stock</h3>
+
+<label>Startraum: <input type="text" id="startRoom" placeholder="z.B. Raum 101"></label>
+<label>Zielraum: <input type="text" id="endRoom" placeholder="z.B. Bibliothek"></label>
+<button onclick="setRouteByRoom()">Route anzeigen</button>
+<button onclick="resetAll()">Reset</button>
+
+<div id="mapContainer">
+  <img src="1_Stock.jpeg" id="mapImage">
+  <svg id="routeLayer"></svg>
+</div>
+
+<script>
+const map = document.getElementById("mapContainer");
+const img = document.getElementById("mapImage");
+const svg = document.getElementById("routeLayer");
+
+let startNode = null;
+let endNode = null;
+
+// 🔹 Gang-Knoten (x/y Prozent) und Nachbarn
+const nodes = {
+  n1:{x:0.17,y:0.25,neighbors:["n2"]},
+  n2:{x:0.5,y:0.25,neighbors:["n1","n3"]},
+  n3:{x:0.5,y:0.75,neighbors:["n2","n4"]},
+  n4:{x:0.83,y:0.75,neighbors:["n3"]}
+};
+
+// 🔹 Räume auf Knoten mappen
+const rooms = {
+  "raum 101":"n1",
+  "raum 102":"n1",
+  "bibliothek":"n4",
+  "chemielabor":"n3",
+  "klasse 10a":"n2"
+};
+
+// Reset
+function resetAll(){
+  startNode = null;
+  endNode = null;
+  svg.innerHTML="";
+  document.querySelectorAll(".marker").forEach(m=>m.remove());
+}
+
+// Marker erstellen
+function createMarker(nodeId,type){
+  const node = nodes[nodeId];
+  const x = node.x*img.clientWidth;
+  const y = node.y*img.clientHeight;
+  const m = document.createElement("div");
+  m.classList.add("marker",type);
+  m.style.left = x+"px";
+  m.style.top = y+"px";
+  map.appendChild(m);
+}
+
+// Linie mit Pfeil
+function drawSegment(p1,p2){
+  const line = document.createElementNS("http://www.w3.org/2000/svg","line");
+  line.setAttribute("x1", p1.x*img.clientWidth);
+  line.setAttribute("y1", p1.y*img.clientHeight);
+  line.setAttribute("x2", p2.x*img.clientWidth);
+  line.setAttribute("y2", p2.y*img.clientHeight);
+  line.setAttribute("stroke","lime");
+  line.setAttribute("stroke-width","6");
+  line.setAttribute("marker-end","url(#arrowhead)");
+  svg.appendChild(line);
+}
+
+function createArrowDef(){
+  const defs = document.createElementNS("http://www.w3.org/2000/svg","defs");
+  const marker = document.createElementNS("http://www.w3.org/2000/svg","marker");
+  marker.setAttribute("id","arrowhead");
+  marker.setAttribute("markerWidth","10");
+  marker.setAttribute("markerHeight","7");
+  marker.setAttribute("refX","10");
+  marker.setAttribute("refY","3.5");
+  marker.setAttribute("orient","auto");
+  const polygon = document.createElementNS("http://www.w3.org/2000/svg","polygon");
+  polygon.setAttribute("points","0 0, 10 3.5, 0 7");
+  polygon.setAttribute("fill","lime");
+  marker.appendChild(polygon);
+  defs.appendChild(marker);
+  svg.appendChild(defs);
+}
+
+// A*-Pfadberechnung
+function heuristic(a,b){
+  return Math.hypot(nodes[a].x - nodes[b].x, nodes[a].y - nodes[b].y);
+}
+
+function astar(startId,endId){
+  const openSet = [startId];
+  const cameFrom = {};
+  const gScore = {};
+  const fScore = {};
+  for(let n in nodes){ gScore[n]=Infinity; fScore[n]=Infinity; }
+  gScore[startId]=0;
+  fScore[startId]=heuristic(startId,endId);
+
+  while(openSet.length>0){
+    // Node mit kleinstem fScore
+    let current = openSet.reduce((a,b)=>fScore[a]<fScore[b]?a:b);
+    if(current===endId){
+      // Pfad zurückbauen
+      const path=[current];
+      while(cameFrom[current]){ current=cameFrom[current]; path.push(current); }
+      return path.reverse();
+    }
+
+    openSet.splice(openSet.indexOf(current),1);
+    nodes[current].neighbors.forEach(n=>{
+      const tentativeG = gScore[current]+heuristic(current,n);
+      if(tentativeG<gScore[n]){
+        cameFrom[n]=current;
+        gScore[n]=tentativeG;
+        fScore[n]=gScore[n]+heuristic(n,endId);
+        if(!openSet.includes(n)) openSet.push(n);
+      }
+    });
+  }
+  return []; // kein Pfad
+}
+
+// Route zeichnen
+function drawRoute(path){
+  svg.innerHTML="";
+  svg.setAttribute("width", img.clientWidth);
+  svg.setAttribute("height", img.clientHeight);
+  createArrowDef();
+  for(let i=0;i<path.length-1;i++){
+    drawSegment(nodes[path[i]],nodes[path[i+1]]);
+  }
+}
+
+// Texteingabe Route
+function setRouteByRoom(){
+  resetAll();
+  const startInput=document.getElementById("startRoom").value.toLowerCase().trim();
+  const endInput=document.getElementById("endRoom").value.toLowerCase().trim();
+
+  if(!rooms[startInput] || !rooms[endInput]){
+    alert("Raum/Klasse nicht gefunden!");
+    return;
+  }
+
+  startNode=rooms[startInput];
+  endNode=rooms[endInput];
+
+  createMarker(startNode,"start");
+  createMarker(endNode,"end");
+
+  const path = astar(startNode,endNode);
+  if(path.length>0) drawRoute(path);
+  else alert("Kein Weg gefunden!");
+}
+
+// Klick auf Karte: Start/End automatisch auf nächstliegenden Knoten
+map.addEventListener("click", e=>{
+  const rect = img.getBoundingClientRect();
+  const x = (e.clientX-rect.left)/img.clientWidth;
+  const y = (e.clientY-rect.top)/img.clientHeight;
+
+  // nächstgelegener Knoten
+  let nearest=null; let dist=Infinity;
+  for(let n in nodes){
+    const d=Math.hypot(nodes[n].x-x, nodes[n].y-y);
+    if(d<dist){dist=d;nearest=n;}
+  }
+
+  if(!startNode){
+    startNode=nearest;
+    createMarker(startNode,"start");
+  } else if(!endNode){
+    endNode=nearest;
+    createMarker(endNode,"end");
+    const path = astar(startNode,endNode);
+    if(path.length>0) drawRoute(path);
+    else alert("Kein Weg gefunden!");
+  }
+});
+</script>
+</body>
+</html>
